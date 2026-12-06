@@ -17,6 +17,14 @@ import contextlib, hashlib, os, platform, sys
 from math import cos, radians, sin
 
 
+def _unpack_wheel(pack):
+    """Unpack one wheel into a fresh scratch folder; hand back its path."""
+    import tempfile, zipfile
+    folder = tempfile.mkdtemp(prefix="pillow-11-")
+    zipfile.ZipFile(pack).extractall(folder)
+    return folder
+
+
 def _fetch_pillow():
     """Get Pillow importable, even on a bare-bones Python image.
 
@@ -31,31 +39,30 @@ def _fetch_pillow():
     The wheels stay packed as single files on purpose: an unpacked
     Pillow tree would add tens of thousands of library lines to the
     commit."""
-    import importlib.util
-    found = importlib.util.find_spec("PIL") is not None
-    if not found:
-        import tempfile, zipfile
-        base = os.path.dirname(os.path.abspath(__file__))
-        chip = platform.machine().lower()
-        first_arch = "aarch64" if chip in ("aarch64", "arm64") else "x86_64"
-        second_arch = "x86_64" if first_arch == "aarch64" else "aarch64"
-        for arch in (first_arch, second_arch):
-            pack = os.path.join(
-                base, "vendor",
-                "pillow-11.0.0-cp313-cp313-manylinux_2_17_" + arch
-                + ".manylinux2014_" + arch + ".whl")
-            if os.path.isfile(pack):
-                unpacked = tempfile.mkdtemp(prefix="pillow-11-")
-                with zipfile.ZipFile(pack) as archive:
-                    archive.extractall(unpacked)
-                sys.path.insert(0, unpacked)
-                try:
-                    import PIL as _again
-                    found = True
-                except ImportError:
-                    sys.path.remove(unpacked)
-                if found:
-                    break
+    try:
+        __import__("PIL")
+        return
+    except ImportError:
+        pass
+    import glob
+    base = os.path.abspath(__file__)
+    base = os.path.dirname(base)
+    chip = platform.machine()
+    chip = chip.lower()
+    pair = ("x86_64", "aarch64")
+    want = pair[chip in ("aarch64", "arm64")]
+    other = pair[chip not in ("aarch64", "arm64")]
+    for arch in (want, other):
+        pattern = os.path.join(
+            base, "vendor", "pillow-11.0.0-cp313-*" + arch + "*.whl")
+        for pack in sorted(glob.glob(pattern)):
+            folder = _unpack_wheel(pack)
+            sys.path.insert(0, folder)
+            try:
+                __import__("PIL")
+                return
+            except ImportError:
+                sys.path.remove(folder)
     # Every wheel failed: let the plain import below raise the real
     # error instead of hiding it behind a friendlier message.
 
